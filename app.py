@@ -6,6 +6,16 @@ from flask import Flask, g, jsonify, render_template, request
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "controle_caixa.db")
 
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
+
+IS_POSTGRES = bool(DATABASE_URL)
+
+if IS_POSTGRES:
+    import psycopg2
+    import psycopg2.extras
+
 app = Flask(__name__)
 app.config["JSON_SORT_KEYS"] = False
 
@@ -13,11 +23,46 @@ MONTHS = ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", 
 SECTIONS = ["Soprano", "Contralto", "Tenor", "Baixo"]
 
 
+# -------------------- Database wrapper (SQLite local / PostgreSQL no Render) --------------------
+
+class _DBConn:
+    def __init__(self, conn, is_pg):
+        self.conn = conn
+        self.is_pg = is_pg
+
+    def _sql(self, query):
+        if self.is_pg:
+            return query.replace("?", "%s")
+        return query
+
+    def execute(self, query, params=()):
+        q = self._sql(query)
+        if self.is_pg:
+            cur = self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+            cur.execute(q, params)
+            return cur
+        return self.conn.execute(q, params)
+
+    def commit(self):
+        self.conn.commit()
+
+    def close(self):
+        self.conn.close()
+
+
+def _connect():
+    if IS_POSTGRES:
+        raw = psycopg2.connect(DATABASE_URL)
+        return _DBConn(raw, True)
+    raw = sqlite3.connect(DB_PATH)
+    raw.row_factory = sqlite3.Row
+    raw.execute("PRAGMA foreign_keys = ON")
+    return _DBConn(raw, False)
+
+
 def get_db():
     if "db" not in g:
-        g.db = sqlite3.connect(DB_PATH)
-        g.db.row_factory = sqlite3.Row
-        g.db.execute("PRAGMA foreign_keys = ON")
+        g.db = _connect()
     return g.db
 
 
@@ -29,78 +74,165 @@ def close_db(_exc):
 
 
 def init_db():
-    db = sqlite3.connect(DB_PATH)
-    db.executescript(
-        """
-        PRAGMA foreign_keys = ON;
-        CREATE TABLE IF NOT EXISTS members (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            section TEXT NOT NULL CHECK(section IN ('Soprano','Contralto','Tenor','Baixo')),
-            active INTEGER NOT NULL DEFAULT 1,
-            sort_order INTEGER NOT NULL DEFAULT 0
-        );
-        CREATE TABLE IF NOT EXISTS voice_payments (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
-            year INTEGER NOT NULL,
-            month INTEGER NOT NULL CHECK(month BETWEEN 1 AND 12),
-            amount REAL NOT NULL DEFAULT 0,
-            UNIQUE(member_id, year, month)
-        );
-        CREATE TABLE IF NOT EXISTS contribution_people (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            year INTEGER NOT NULL,
-            active INTEGER NOT NULL DEFAULT 1,
-            sort_order INTEGER NOT NULL DEFAULT 0
-        );
-        CREATE TABLE IF NOT EXISTS contribution_payments (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            person_id INTEGER NOT NULL REFERENCES contribution_people(id) ON DELETE CASCADE,
-            month INTEGER NOT NULL CHECK(month BETWEEN 1 AND 12),
-            amount REAL NOT NULL DEFAULT 0,
-            UNIQUE(person_id, month)
-        );
-        CREATE TABLE IF NOT EXISTS snack_people (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            year INTEGER NOT NULL,
-            active INTEGER NOT NULL DEFAULT 1,
-            sort_order INTEGER NOT NULL DEFAULT 0
-        );
-        CREATE TABLE IF NOT EXISTS snack_payments (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            person_id INTEGER NOT NULL REFERENCES snack_people(id) ON DELETE CASCADE,
-            month INTEGER NOT NULL CHECK(month BETWEEN 1 AND 12),
-            amount REAL NOT NULL DEFAULT 0,
-            UNIQUE(person_id, month)
-        );
-        CREATE TABLE IF NOT EXISTS expenses (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            date TEXT,
-            description TEXT,
-            category TEXT,
-            amount REAL NOT NULL DEFAULT 0,
-            month INTEGER,
-            notes TEXT
-        );
-        CREATE TABLE IF NOT EXISTS meta (
-            key TEXT PRIMARY KEY,
-            value TEXT
-        );
-        """
-    )
+    db = _connect()
+    if IS_POSTGRES:
+        statements = [
+            """
+            CREATE TABLE IF NOT EXISTS members (
+                id SERIAL PRIMARY KEY,
+                name TEXT NOT NULL,
+                section TEXT NOT NULL CHECK(section IN ('Soprano','Contralto','Tenor','Baixo')),
+                active INTEGER NOT NULL DEFAULT 1,
+                sort_order INTEGER NOT NULL DEFAULT 0
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS voice_payments (
+                id SERIAL PRIMARY KEY,
+                member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+                year INTEGER NOT NULL,
+                month INTEGER NOT NULL CHECK(month BETWEEN 1 AND 12),
+                amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+                UNIQUE(member_id, year, month)
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS contribution_people (
+                id SERIAL PRIMARY KEY,
+                name TEXT NOT NULL,
+                year INTEGER NOT NULL,
+                active INTEGER NOT NULL DEFAULT 1,
+                sort_order INTEGER NOT NULL DEFAULT 0
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS contribution_payments (
+                id SERIAL PRIMARY KEY,
+                person_id INTEGER NOT NULL REFERENCES contribution_people(id) ON DELETE CASCADE,
+                month INTEGER NOT NULL CHECK(month BETWEEN 1 AND 12),
+                amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+                UNIQUE(person_id, month)
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS snack_people (
+                id SERIAL PRIMARY KEY,
+                name TEXT NOT NULL,
+                year INTEGER NOT NULL,
+                active INTEGER NOT NULL DEFAULT 1,
+                sort_order INTEGER NOT NULL DEFAULT 0
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS snack_payments (
+                id SERIAL PRIMARY KEY,
+                person_id INTEGER NOT NULL REFERENCES snack_people(id) ON DELETE CASCADE,
+                month INTEGER NOT NULL CHECK(month BETWEEN 1 AND 12),
+                amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+                UNIQUE(person_id, month)
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS expenses (
+                id SERIAL PRIMARY KEY,
+                date TEXT,
+                description TEXT,
+                category TEXT,
+                amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+                month INTEGER,
+                notes TEXT
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS meta (
+                key TEXT PRIMARY KEY,
+                value TEXT
+            )
+            """,
+        ]
+        for stmt in statements:
+            db.execute(stmt)
+    else:
+        db.conn.executescript(
+            """
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE IF NOT EXISTS members (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                section TEXT NOT NULL CHECK(section IN ('Soprano','Contralto','Tenor','Baixo')),
+                active INTEGER NOT NULL DEFAULT 1,
+                sort_order INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS voice_payments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+                year INTEGER NOT NULL,
+                month INTEGER NOT NULL CHECK(month BETWEEN 1 AND 12),
+                amount REAL NOT NULL DEFAULT 0,
+                UNIQUE(member_id, year, month)
+            );
+            CREATE TABLE IF NOT EXISTS contribution_people (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                year INTEGER NOT NULL,
+                active INTEGER NOT NULL DEFAULT 1,
+                sort_order INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS contribution_payments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                person_id INTEGER NOT NULL REFERENCES contribution_people(id) ON DELETE CASCADE,
+                month INTEGER NOT NULL CHECK(month BETWEEN 1 AND 12),
+                amount REAL NOT NULL DEFAULT 0,
+                UNIQUE(person_id, month)
+            );
+            CREATE TABLE IF NOT EXISTS snack_people (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                year INTEGER NOT NULL,
+                active INTEGER NOT NULL DEFAULT 1,
+                sort_order INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS snack_payments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                person_id INTEGER NOT NULL REFERENCES snack_people(id) ON DELETE CASCADE,
+                month INTEGER NOT NULL CHECK(month BETWEEN 1 AND 12),
+                amount REAL NOT NULL DEFAULT 0,
+                UNIQUE(person_id, month)
+            );
+            CREATE TABLE IF NOT EXISTS expenses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                date TEXT,
+                description TEXT,
+                category TEXT,
+                amount REAL NOT NULL DEFAULT 0,
+                month INTEGER,
+                notes TEXT
+            );
+            CREATE TABLE IF NOT EXISTS meta (
+                key TEXT PRIMARY KEY,
+                value TEXT
+            );
+            """
+        )
     db.commit()
     db.close()
 
 
 def db_has_data():
-    db = sqlite3.connect(DB_PATH)
-    cur = db.execute("SELECT COUNT(*) FROM members")
-    n = cur.fetchone()[0]
+    db = _connect()
+    cur = db.execute("SELECT COUNT(*) AS cnt FROM members")
+    row = cur.fetchone()
+    n = row["cnt"] if isinstance(row, dict) else row[0]
     db.close()
     return n > 0
+
+
+def _insert_returning_id(db, sql_insert, params):
+    if db.is_pg:
+        cur = db.execute(sql_insert + " RETURNING id", params)
+        return cur.fetchone()["id"]
+    cur = db.execute(sql_insert, params)
+    return cur.lastrowid
 
 
 def month_from_date(date_str):
@@ -139,8 +271,7 @@ def import_from_excel(xlsx_path, year=2026):
     from openpyxl import load_workbook
 
     wb = load_workbook(xlsx_path, data_only=True)
-    db = sqlite3.connect(DB_PATH)
-    db.execute("PRAGMA foreign_keys = ON")
+    db = _connect()
 
     for section in SECTIONS:
         if section not in wb.sheetnames:
@@ -158,11 +289,10 @@ def import_from_excel(xlsx_path, year=2026):
         if header_row is None:
             continue
         name_idx = col_map.get("NOME")
-        num_idx = col_map.get("Nº") if "Nº" in col_map else col_map.get("N�")
+        num_idx = col_map.get("Nº") if "Nº" in col_map else col_map.get("N")
         if num_idx is None:
-            # try to find by looking for 'N'
-            for k,v in col_map.items():
-                if k in ("Nº", "N�", "NO", "N°", "N"):
+            for k, v in col_map.items():
+                if k in ("Nº", "N", "NO", "N°"):
                     num_idx = v
                     break
         month_indices = {}
@@ -182,14 +312,12 @@ def import_from_excel(xlsx_path, year=2026):
                 continue
             if name.replace(".", "", 1).replace(",", "", 1).isdigit():
                 continue
-            # determine if row has any payment
             has_payment = False
             for m_i, c_idx in month_indices.items():
                 if c_idx < len(row) and parse_amount(row[c_idx]) != 0:
                     has_payment = True
                     break
             if not name:
-                # skip empty-name rows with no payments
                 if not has_payment:
                     continue
                 num_val = row[num_idx] if num_idx is not None and num_idx < len(row) else None
@@ -198,17 +326,21 @@ def import_from_excel(xlsx_path, year=2026):
                 else:
                     name = "(Sem nome)"
             order += 1
-            cur = db.execute(
+            member_id = _insert_returning_id(
+                db,
                 "INSERT INTO members (name, section, active, sort_order) VALUES (?,?,1,?)",
                 (name, section, order),
             )
-            member_id = cur.lastrowid
             for m_i, c_idx in month_indices.items():
                 if c_idx < len(row):
                     amt = parse_amount(row[c_idx])
                     if amt != 0:
                         db.execute(
-                            "INSERT OR REPLACE INTO voice_payments (member_id, year, month, amount) VALUES (?,?,?,?)",
+                            """
+                            INSERT INTO voice_payments (member_id, year, month, amount)
+                            VALUES (?,?,?,?)
+                            ON CONFLICT(member_id, year, month) DO UPDATE SET amount=excluded.amount
+                            """,
                             (member_id, year, m_i, amt),
                         )
 
@@ -278,7 +410,13 @@ def import_from_excel(xlsx_path, year=2026):
                     ),
                 )
 
-    db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('imported_year', ?)", (str(year),))
+    db.execute(
+        """
+        INSERT INTO meta (key, value) VALUES ('imported_year', ?)
+        ON CONFLICT(key) DO UPDATE SET value=excluded.value
+        """,
+        (str(year),),
+    )
     db.commit()
     db.close()
 
@@ -297,10 +435,10 @@ def _import_people_sheet(db, ws, people_table, payments_table, year):
     if header_row is None:
         return
     name_idx = col_map.get("NOME")
-    num_idx = col_map.get("Nº") if "Nº" in col_map else col_map.get("N�")
+    num_idx = col_map.get("Nº") if "Nº" in col_map else col_map.get("N")
     if num_idx is None:
         for k, v in col_map.items():
-            if k in ("Nº", "N�", "NO", "N°", "N"):
+            if k in ("Nº", "N", "NO", "N°"):
                 num_idx = v
                 break
     month_indices = {}
@@ -334,17 +472,21 @@ def _import_people_sheet(db, ws, people_table, payments_table, year):
             else:
                 name = "(Sem nome)"
         order += 1
-        cur = db.execute(
+        person_id = _insert_returning_id(
+            db,
             f"INSERT INTO {people_table} (name, year, active, sort_order) VALUES (?,?,1,?)",
             (name, year, order),
         )
-        person_id = cur.lastrowid
         for m_i, c_idx in month_indices.items():
             if c_idx < len(row):
                 amt = parse_amount(row[c_idx])
                 if amt != 0:
                     db.execute(
-                        f"INSERT OR REPLACE INTO {payments_table} (person_id, month, amount) VALUES (?,?,?)",
+                        f"""
+                        INSERT INTO {payments_table} (person_id, month, amount)
+                        VALUES (?,?,?)
+                        ON CONFLICT(person_id, month) DO UPDATE SET amount=excluded.amount
+                        """,
                         (person_id, m_i, amt),
                     )
 
@@ -358,7 +500,7 @@ def index():
 
 @app.route("/api/health")
 def health():
-    return jsonify({"ok": True})
+    return jsonify({"ok": True, "db": "postgresql" if IS_POSTGRES else "sqlite"})
 
 
 @app.route("/api/summary")
@@ -396,13 +538,6 @@ def summary():
     contrib = people_month_totals("contribution_payments", "contribution_people")
     snacks = people_month_totals("snack_payments", "snack_people")
 
-    exp_rows = db.execute(
-        "SELECT month, COALESCE(SUM(amount),0) as total FROM expenses WHERE CAST(strftime('%Y', date) AS INTEGER) = ? OR (date IS NULL AND month IS NOT NULL) GROUP BY month",
-        (year,),
-    ).fetchall()
-    # Also include expenses without date but with month matching year context by just month grouping;
-    # better: handle by month only when year matches date or date is null (we store imported as 2026)
-    # Simpler: recompute with a more permissive rule:
     exp_rows2 = db.execute(
         """
         SELECT month, COALESCE(SUM(amount),0) as total
@@ -435,7 +570,6 @@ def summary():
         total_saidas += row["saidas"]
         months_data.append(row)
 
-    # cumulative balance
     running = 0.0
     for row in months_data:
         running += row["saldo"]
@@ -500,13 +634,15 @@ def create_member():
     if section not in SECTIONS:
         return jsonify({"error": "Seção inválida"}), 400
     db = get_db()
-    max_order = db.execute("SELECT COALESCE(MAX(sort_order),0) FROM members WHERE section = ?", (section,)).fetchone()[0]
-    cur = db.execute(
+    row = db.execute("SELECT COALESCE(MAX(sort_order),0) AS mx FROM members WHERE section = ?", (section,)).fetchone()
+    max_order = row["mx"] if isinstance(row, dict) else row[0]
+    new_id = _insert_returning_id(
+        db,
         "INSERT INTO members (name, section, active, sort_order) VALUES (?,?,1,?)",
         (name, section, max_order + 1),
     )
     db.commit()
-    return jsonify({"id": cur.lastrowid, "name": name, "section": section}), 201
+    return jsonify({"id": new_id, "name": name, "section": section}), 201
 
 
 @app.route("/api/members/<int:member_id>", methods=["PUT"])
@@ -584,15 +720,17 @@ def _list_people(people_table, payments_table, year):
 
 def _create_person(people_table, year, name):
     db = get_db()
-    max_order = db.execute(
-        f"SELECT COALESCE(MAX(sort_order),0) FROM {people_table} WHERE year = ?", (year,)
-    ).fetchone()[0]
-    cur = db.execute(
+    row = db.execute(
+        f"SELECT COALESCE(MAX(sort_order),0) AS mx FROM {people_table} WHERE year = ?", (year,)
+    ).fetchone()
+    max_order = row["mx"] if isinstance(row, dict) else row[0]
+    new_id = _insert_returning_id(
+        db,
         f"INSERT INTO {people_table} (name, year, active, sort_order) VALUES (?,?,1,?)",
         (name, year, max_order + 1),
     )
     db.commit()
-    return cur.lastrowid
+    return new_id
 
 
 def _update_person(people_table, person_id, data):
@@ -751,8 +889,6 @@ def list_expenses():
             "month": r["month"],
             "notes": r["notes"],
         })
-    # If year filter was provided, also filter out null-date rows that don't match month context? 
-    # Keep simple: show all null-date rows (they were imported) and dated ones matching year.
     if year:
         y = str(year)
         filtered = []
@@ -761,7 +897,6 @@ def list_expenses():
                 if it["date"].startswith(y):
                     filtered.append(it)
             else:
-                # no date: include (legacy/imported)
                 filtered.append(it)
         items = filtered
     total = sum(i["amount"] for i in items)
@@ -785,12 +920,13 @@ def create_expense():
             month = month_from_date(date)
     notes = (data.get("notes") or "").strip() or None
     db = get_db()
-    cur = db.execute(
+    new_id = _insert_returning_id(
+        db,
         "INSERT INTO expenses (date, description, category, amount, month, notes) VALUES (?,?,?,?,?,?)",
         (date, description, category, amount, month, notes),
     )
     db.commit()
-    return jsonify({"id": cur.lastrowid}), 201
+    return jsonify({"id": new_id}), 201
 
 
 @app.route("/api/expenses/<int:expense_id>", methods=["PUT"])
@@ -839,7 +975,6 @@ def ensure_seed():
     init_db()
     if db_has_data():
         return
-    # Try to import from the known xlsx locations
     candidates = [
         os.path.join(BASE_DIR, "Controle_Caixa_Coral_Harmonia(Resumo Geral) - Atualizado.xlsx"),
         r"C:\Cantos na igreja\Controle_Caixa_Coral_Harmonia(Resumo Geral) - Atualizado.xlsx",
@@ -855,11 +990,11 @@ def ensure_seed():
     print("[aviso] Nenhuma planilha encontrada para importação. Banco criado vazio.")
 
 
-# Garante que o banco exista também quando rodar com gunicorn (nuvem)
 ensure_seed()
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
     print(f"\n  Sistema Controle de Caixa - Coral Harmonia")
+    print(f"  Banco: {'PostgreSQL (Supabase)' if IS_POSTGRES else 'SQLite (local)'}")
     print(f"  Acesse: http://localhost:{port}\n")
     app.run(host="0.0.0.0", port=port, debug=False)
