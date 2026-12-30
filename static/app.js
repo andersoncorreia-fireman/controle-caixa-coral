@@ -988,7 +988,7 @@
   function populateYears() {
     const sel = $('yearSelect');
     const start = 2026;
-    const end = Math.max(new Date().getFullYear() + 5, 2035);
+    const end = Math.max(new Date().getFullYear() + 5, 2036);
     const current = 2026; // ano padrão dos dados importados
     let html = '';
     for (let y = start; y <= end; y++) {
