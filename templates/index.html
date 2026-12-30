@@ -41,6 +41,7 @@
     <main class="main">
       <nav class="tabs" aria-label="Seções">
         <button class="tab active" data-tab="resumo">Resumo Geral</button>
+        <button class="tab" data-tab="dashboard">Dashboard</button>
         <button class="tab" data-tab="Soprano">Soprano</button>
         <button class="tab" data-tab="Contralto">Contralto</button>
         <button class="tab" data-tab="Tenor">Tenor</button>
@@ -98,6 +99,149 @@
               </tbody>
               <tfoot id="summaryFoot">
               </tfoot>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- DASHBOARD / RELATÓRIO -->
+      <section id="tab-dashboard" class="tab-panel">
+        <div class="panel-header panel-header-row dashboard-header">
+          <div>
+            <p class="panel-kicker">Visão geral</p>
+            <h2 class="panel-title">Dashboard &amp; Relatório</h2>
+            <p class="panel-sub">Acompanhe os números do ano e gere um relatório para impressão ou exportação.</p>
+          </div>
+          <div class="panel-actions report-actions">
+            <button class="btn btn-secondary" id="btnExportCsv">Exportar CSV</button>
+            <button class="btn btn-primary" id="btnPrintReport">Imprimir / Salvar PDF</button>
+          </div>
+        </div>
+
+        <div class="summary-cards dashboard-cards">
+          <div class="stat-card">
+            <p class="stat-label">Total de entradas</p>
+            <p class="stat-value" id="dashEntradas">R$ 0,00</p>
+            <p class="stat-note" id="dashEntradasNote">No ano selecionado</p>
+          </div>
+          <div class="stat-card">
+            <p class="stat-label">Total de saídas</p>
+            <p class="stat-value stat-value-out" id="dashSaidas">R$ 0,00</p>
+            <p class="stat-note" id="dashSaidasNote">Despesas registradas</p>
+          </div>
+          <div class="stat-card stat-card-balance">
+            <p class="stat-label">Saldo do ano</p>
+            <p class="stat-value" id="dashSaldo">R$ 0,00</p>
+            <p class="stat-note" id="dashSaldoNote">Entradas − Saídas</p>
+          </div>
+          <div class="stat-card">
+            <p class="stat-label">Mês com maior entrada</p>
+            <p class="stat-value stat-value-sm" id="dashMelhorMes">—</p>
+            <p class="stat-note" id="dashMelhorMesNote">—</p>
+          </div>
+        </div>
+
+        <div class="dashboard-grid">
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title panel-title-sm">Entradas x Saídas por mês</h2>
+                <p class="panel-sub">Comparativo mensal do ano selecionado.</p>
+              </div>
+            </div>
+            <div class="chart-wrap">
+              <div id="chartMonthly" class="bar-chart" aria-label="Gráfico mensal" role="img"></div>
+              <div class="chart-legend">
+                <span class="legend-item"><span class="legend-dot legend-dot-in"></span>Entradas</span>
+                <span class="legend-item"><span class="legend-dot legend-dot-out"></span>Saídas</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title panel-title-sm">Entradas por fonte</h2>
+                <p class="panel-sub">Participação de cada fonte no total anual.</p>
+              </div>
+            </div>
+            <div class="chart-wrap">
+              <div id="chartSources" class="source-list"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="dashboard-grid dashboard-grid-bottom">
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title panel-title-sm">Despesas por categoria</h2>
+                <p class="panel-sub">Onde o caixa foi utilizado.</p>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table report-table">
+                <thead>
+                  <tr>
+                    <th>Categoria</th>
+                    <th class="num">Qtd.</th>
+                    <th class="num">Total</th>
+                    <th class="num">% das saídas</th>
+                  </tr>
+                </thead>
+                <tbody id="categoryReportBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title panel-title-sm">Relatório consolidado (anual)</h2>
+                <p class="panel-sub">Resumo para prestação de contas.</p>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table report-table">
+                <thead>
+                  <tr>
+                    <th>Fonte / Item</th>
+                    <th class="num">Valor</th>
+                  </tr>
+                </thead>
+                <tbody id="consolidatedReportBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel report-print-block" id="reportPrintBlock">
+          <div class="panel-header">
+            <div>
+              <p class="panel-kicker">Relatório para impressão</p>
+              <h2 class="panel-title panel-title-sm">Demonstrativo mensal — <span id="reportYearLabel">2026</span></h2>
+              <p class="panel-sub">Coral Harmonia Perenal · Paratibe II</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table summary-table" id="reportTable">
+              <thead>
+                <tr>
+                  <th>Mês</th>
+                  <th class="num">Soprano</th>
+                  <th class="num">Contralto</th>
+                  <th class="num">Tenor</th>
+                  <th class="num">Baixo</th>
+                  <th class="num">Contribuição</th>
+                  <th class="num">Lanches</th>
+                  <th class="num col-entradas">Entradas</th>
+                  <th class="num col-saidas">Saídas</th>
+                  <th class="num col-saldo">Saldo</th>
+                  <th class="num col-acum">Acumulado</th>
+                </tr>
+              </thead>
+              <tbody id="reportBody"></tbody>
+              <tfoot id="reportFoot"></tfoot>
             </table>
           </div>
         </div>

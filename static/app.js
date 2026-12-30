@@ -112,6 +112,11 @@
       loadSummary();
       return;
     }
+    if (tab === 'dashboard') {
+      $('tab-dashboard').classList.add('active');
+      loadDashboard();
+      return;
+    }
     if (VOICE_SECTIONS.includes(tab)) {
       state.voiceSection = tab;
       $('tab-voice').classList.add('active');
@@ -718,6 +723,238 @@
     }
   }
 
+  // ---------- Dashboard / Relatório ----------
+  async function loadDashboard() {
+    try {
+      const [summary, expensesData] = await Promise.all([
+        api(`/api/summary?year=${state.year}`),
+        api(`/api/expenses?year=${state.year}`)
+      ]);
+      renderDashboard(summary, expensesData.items || []);
+    } catch (e) {
+      console.error(e);
+      toast('Erro ao carregar dashboard: ' + e.message, 'error');
+    }
+  }
+
+  function renderDashboard(summary, expenses) {
+    const t = summary.totals;
+    $('dashEntradas').textContent = fmtBRL(t.entradas);
+    $('dashSaidas').textContent = fmtBRL(t.saidas);
+    $('dashSaldo').textContent = fmtBRL(t.saldo);
+    $('dashEntradasNote').textContent = `No ano de ${summary.year}`;
+    $('dashSaidasNote').textContent = `${expenses.length} lançamento(s) no ano`;
+    $('dashSaldoNote').textContent = t.saldo >= 0 ? 'Saldo positivo' : 'Saldo negativo';
+
+    // best month
+    let best = null;
+    summary.months.forEach(m => {
+      if (!best || m.entradas > best.entradas) best = m;
+    });
+    if (best && best.entradas > 0) {
+      $('dashMelhorMes').textContent = best.month_name;
+      $('dashMelhorMesNote').textContent = fmtBRL(best.entradas) + ' em entradas';
+    } else {
+      $('dashMelhorMes').textContent = '—';
+      $('dashMelhorMesNote').textContent = 'Sem entradas no período';
+    }
+
+    renderMonthlyChart(summary.months);
+    renderSourceChart(t);
+    renderCategoryReport(expenses);
+    renderConsolidatedReport(t);
+    renderReportTable(summary);
+  }
+
+  function renderMonthlyChart(months) {
+    const maxVal = Math.max(1, ...months.map(m => Math.max(Number(m.entradas || 0), Number(m.saidas || 0))));
+    $('chartMonthly').innerHTML = months.map(m => {
+      const ent = Number(m.entradas || 0);
+      const sai = Number(m.saidas || 0);
+      const hIn = Math.max(ent > 0 ? 4 : 2, Math.round((ent / maxVal) * 210));
+      const hOut = Math.max(sai > 0 ? 4 : 2, Math.round((sai / maxVal) * 210));
+      return `
+        <div class="bar-group">
+          <div class="bars">
+            <div class="bar bar-in" style="height:${hIn}px" title="Entradas: ${fmtBRL(ent)}"></div>
+            <div class="bar bar-out" style="height:${hOut}px" title="Saídas: ${fmtBRL(sai)}"></div>
+          </div>
+          <div class="bar-label">${m.month_name}</div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderSourceChart(totals) {
+    const items = [
+      { name: 'Soprano', value: Number(totals.soprano || 0) },
+      { name: 'Contralto', value: Number(totals.contralto || 0) },
+      { name: 'Tenor', value: Number(totals.tenor || 0) },
+      { name: 'Baixo', value: Number(totals.baixo || 0) },
+      { name: 'Contribuição', value: Number(totals.contribuicao || 0) },
+      { name: 'Lanches', value: Number(totals.lanches || 0) },
+    ];
+    const total = items.reduce((s, i) => s + i.value, 0) || 1;
+    $('chartSources').innerHTML = items.map(it => {
+      const pct = (it.value / total) * 100;
+      return `
+        <div class="source-row">
+          <div class="source-row-top">
+            <span class="source-name">${it.name}</span>
+            <span class="source-val">${fmtBRL(it.value)}</span>
+          </div>
+          <div class="source-track">
+            <div class="source-fill" style="width:${pct.toFixed(2)}%"></div>
+          </div>
+          <div class="source-meta">${pct.toFixed(1)}% do total de entradas</div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderCategoryReport(expenses) {
+    const map = new Map();
+    let total = 0;
+    expenses.forEach(e => {
+      const cat = (e.category || 'Sem categoria').trim() || 'Sem categoria';
+      const prev = map.get(cat) || { name: cat, count: 0, total: 0 };
+      prev.count += 1;
+      prev.total += Number(e.amount || 0);
+      total += Number(e.amount || 0);
+      map.set(cat, prev);
+    });
+    const rows = Array.from(map.values()).sort((a,b) => b.total - a.total);
+    const tbody = $('categoryReportBody');
+    if (!rows.length) {
+      tbody.innerHTML = `<tr class="empty-row"><td colspan="4">Nenhuma despesa registrada no ano.</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = rows.map(r => {
+      const pct = total > 0 ? (r.total / total) * 100 : 0;
+      return `
+        <tr>
+          <td>${escapeHtml(r.name)}</td>
+          <td class="num">${r.count}</td>
+          <td class="num">${fmtBRL(r.total)}</td>
+          <td class="num">${pct.toFixed(1)}%</td>
+        </tr>
+      `;
+    }).join('') + `
+      <tr class="row-total">
+        <td><strong>Total</strong></td>
+        <td class="num"><strong>${expenses.length}</strong></td>
+        <td class="num"><strong>${fmtBRL(total)}</strong></td>
+        <td class="num"><strong>100%</strong></td>
+      </tr>
+    `;
+  }
+
+  function renderConsolidatedReport(t) {
+    const rows = [
+      ['Soprano', t.soprano],
+      ['Contralto', t.contralto],
+      ['Tenor', t.tenor],
+      ['Baixo', t.baixo],
+      ['Contribuição', t.contribuicao],
+      ['Lanches', t.lanches],
+      ['TOTAL DE ENTRADAS', t.entradas, true],
+      ['TOTAL DE SAÍDAS', t.saidas, true, 'out'],
+      ['SALDO FINAL', t.saldo, true, 'balance'],
+    ];
+    $('consolidatedReportBody').innerHTML = rows.map(([label, val, bold, kind]) => {
+      const style = kind === 'out' ? 'color:#A44A43;' : (kind === 'balance' ? 'color:#1F5C4E;' : '');
+      const weight = bold ? 'font-weight:700;' : '';
+      return `
+        <tr>
+          <td style="${weight}${style}">${escapeHtml(label)}</td>
+          <td class="num" style="${weight}${style}">${fmtBRL(val)}</td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  function renderReportTable(summary) {
+    $('reportYearLabel').textContent = summary.year;
+    const tbody = $('reportBody');
+    tbody.innerHTML = summary.months.map(row => {
+      const saldoClass = row.saldo > 0 ? 'positive' : (row.saldo < 0 ? 'negative' : '');
+      const acumClass = row.saldo_acumulado > 0 ? 'positive' : (row.saldo_acumulado < 0 ? 'negative' : '');
+      return `
+        <tr>
+          <td><strong>${row.month_name}</strong></td>
+          <td class="num">${fmtMoneyCell(row.soprano)}</td>
+          <td class="num">${fmtMoneyCell(row.contralto)}</td>
+          <td class="num">${fmtMoneyCell(row.tenor)}</td>
+          <td class="num">${fmtMoneyCell(row.baixo)}</td>
+          <td class="num">${fmtMoneyCell(row.contribuicao)}</td>
+          <td class="num">${fmtMoneyCell(row.lanches)}</td>
+          <td class="num col-entradas">${fmtMoneyCell(row.entradas)}</td>
+          <td class="num col-saidas">${fmtMoneyCell(row.saidas)}</td>
+          <td class="num col-saldo ${saldoClass}">${fmtBRL(row.saldo)}</td>
+          <td class="num col-acum ${acumClass}">${fmtBRL(row.saldo_acumulado)}</td>
+        </tr>
+      `;
+    }).join('');
+
+    const t = summary.totals;
+    $('reportFoot').innerHTML = `
+      <tr>
+        <td class="foot-label">Total anual</td>
+        <td class="num">${fmtBRL(t.soprano)}</td>
+        <td class="num">${fmtBRL(t.contralto)}</td>
+        <td class="num">${fmtBRL(t.tenor)}</td>
+        <td class="num">${fmtBRL(t.baixo)}</td>
+        <td class="num">${fmtBRL(t.contribuicao)}</td>
+        <td class="num">${fmtBRL(t.lanches)}</td>
+        <td class="num col-entradas">${fmtBRL(t.entradas)}</td>
+        <td class="num col-saidas">${fmtBRL(t.saidas)}</td>
+        <td class="num col-saldo">${fmtBRL(t.saldo)}</td>
+        <td class="num col-acum">${fmtBRL(t.saldo)}</td>
+      </tr>
+    `;
+  }
+
+  function exportCsvReport() {
+    api(`/api/summary?year=${state.year}`).then(summary => {
+      const rows = [
+        ['Relatório Controle de Caixa - Coral Harmonia Perenal Paratibe II'],
+        ['Ano', summary.year],
+        [],
+        ['Mês','Soprano','Contralto','Tenor','Baixo','Contribuição','Lanches','Entradas','Saídas','Saldo','Saldo Acumulado']
+      ];
+      summary.months.forEach(m => {
+        rows.push([m.month_name, m.soprano, m.contralto, m.tenor, m.baixo, m.contribuicao, m.lanches, m.entradas, m.saidas, m.saldo, m.saldo_acumulado]);
+      });
+      const t = summary.totals;
+      rows.push(['TOTAL', t.soprano, t.contralto, t.tenor, t.baixo, t.contribuicao, t.lanches, t.entradas, t.saidas, t.saldo, t.saldo]);
+      const csv = rows.map(r => r.map(v => {
+        const s = String(v ?? '');
+        return /[;"\n,]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+      }).join(';')).join('\n');
+      const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `relatorio-caixa-coral-${summary.year}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast('Relatório CSV exportado.', 'success');
+    }).catch(err => toast('Erro ao exportar: ' + err.message, 'error'));
+  }
+
+  function printReport() {
+    // ensure dashboard is visible for print
+    const prev = state.tab;
+    if (prev !== 'dashboard') {
+      showTab('dashboard');
+      setTimeout(() => { window.print(); }, 400);
+    } else {
+      window.print();
+    }
+  }
+
   // ---------- Init ----------
   function bindEvents() {
     qsa('.tab').forEach(btn => {
@@ -734,6 +971,10 @@
     $('btnAddPerson').addEventListener('click', addPerson);
     $('expenseForm').addEventListener('submit', onSubmitExpense);
     $('btnCancelEdit').addEventListener('click', cancelEditExpense);
+    const btnExport = $('btnExportCsv');
+    if (btnExport) btnExport.addEventListener('click', exportCsvReport);
+    const btnPrint = $('btnPrintReport');
+    if (btnPrint) btnPrint.addEventListener('click', printReport);
   }
 
   function init() {

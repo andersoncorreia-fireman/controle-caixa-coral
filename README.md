@@ -5,6 +5,7 @@ Sistema web funcional para controle de caixa do **Coral Harmonia Perenal (Parati
 ## O que o sistema faz
 
 - **Resumo Geral**: consolidado mensal/anual (Soprano, Contralto, Tenor, Baixo, Contribuição, Lanches, Entradas, Saídas e Saldo).
+- **Dashboard / Relatório**: indicadores, gráfico mensal (entradas x saídas), entradas por fonte, despesas por categoria, relatório consolidado, exportação CSV e impressão/salvar em PDF.
 - **Vozes (Soprano/Contralto/Tenor/Baixo)**: cadastro de membros e lançamento de recebimentos mensais.
 - **Contribuição e Lanches**: controle mensal por nome.
 - **Saídas**: registro de despesas (data, descrição, categoria, valor, observações).

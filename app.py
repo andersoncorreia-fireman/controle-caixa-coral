@@ -12,9 +12,12 @@ if DATABASE_URL.startswith("postgres://"):
 
 IS_POSTGRES = bool(DATABASE_URL)
 
-if IS_POSTGRES:
+try:
     import psycopg2
     import psycopg2.extras
+except ImportError:
+    psycopg2 = None
+
 
 app = Flask(__name__)
 app.config["JSON_SORT_KEYS"] = False
@@ -37,10 +40,11 @@ class _DBConn:
 
     def execute(self, query, params=()):
         q = self._sql(query)
-        if self.is_pg:
+        if self.is_pg and psycopg2 is not None:
             cur = self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
             cur.execute(q, params)
             return cur
+
         return self.conn.execute(q, params)
 
     def commit(self):
